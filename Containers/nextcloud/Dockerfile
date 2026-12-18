@@ -1,22 +1,33 @@
 # syntax=docker/dockerfile:latest
-FROM php:8.4.27-fpm-alpine3.24
+FROM php:8.4-fpm-alpine3.25
 
 ARG IGBINARY_VERSION=3.2.16
+ARG IGBINARY_SHA256=941f1cf2ccbecdc1c221dbfae9213439d334be5d490a2f3da2be31e8a00b0cdb
 ARG APCU_VERSION=5.1.28
+ARG APCU_SHA256=0e60ba9d0fa4021c57a70c071f3d8f71de236275d084e560d5959fec4edd8c32
 ARG MEMCACHED_VERSION=3.4.0
+ARG MEMCACHED_SHA256=10b98a0fdc3ce9ab823db59e8935f068de87e374728871a1efacdadd8c7807d1
 ARG REDIS_VERSION=6.3.0
+ARG REDIS_SHA256=cb8f81df1a275599e4f8ddcfec7e1f65ed1953e6f5673649149fd680ebff4cad
 ARG IMAGICK_VERSION=3.8.1
+ARG IMAGICK_SHA256=b0e9279ddf6e75a8c6b4068e16daec0475427dbca7ce2e144e30a51a88aa5ddc
 ARG IMAP_VERSION=1.0.3
+ARG IMAP_SHA256=529383529b799f7cdefc7fadde028f9ac420bab7b4cb40bbc915ff11fceac18c
 ARG SMBCLIENT_VERSION=1.1.2
+ARG SMBCLIENT_SHA256=042465bdde187eb32d4233402f88368426d76c84ab1d076701b6592d6b5fa5d8
 
 ENV PHP_MEMORY_LIMIT=512M
 ENV PHP_UPLOAD_LIMIT=1G
 ENV PHP_MAX_TIME=3600
+# Sync this with max db connections and MaxRequestWorkers
+# We don't actually expect so many children but don't want to limit it artificially because people will report issues otherwise.
+# Also children will usually be terminated again after the process is done due to the ondemand setting
+ENV PHP_MAX_CHILDREN=5000
 ENV SOURCE_LOCATION=/usr/src/nextcloud
 ENV REDIS_DB_INDEX=0
 
 # AIO settings start # Do not remove or change this line!
-ENV NEXTCLOUD_VERSION=34.0.5
+ENV NEXTCLOUD_VERSION=35.0.4
 # Required to stop hadolint from complaining about potentially sensitive data in an environment variable. 
 # It might be a good idea to reconsider using and env var for this at one point,
 # but the actual value here is just a dummy and not relevant, so we silence the warning for now.
@@ -42,6 +53,16 @@ VOLUME /var/www/html
 SHELL ["/bin/ash", "-o", "pipefail", "-c"]
 # hadolint ignore=SC2086,DL3003
 RUN set -ex; \
+# downloads a PHP extension source tarball, verifies its sha256 checksum and extracts it to /usr/src/php/ext/<name>
+# usage: fetch_php_ext <name> <url> <sha256>
+    fetch_php_ext() { \
+        curl -fsSL --retry 5 -o "/tmp/$1.tar.gz" "$2"; \
+        echo "$3  /tmp/$1.tar.gz" | sha256sum -c -; \
+        mkdir -p "/usr/src/php/ext/$1"; \
+        tar -xzf "/tmp/$1.tar.gz" --strip-components=1 -C "/usr/src/php/ext/$1"; \
+        rm "/tmp/$1.tar.gz"; \
+    }; \
+    \
     apk upgrade --no-cache -a; \
     apk add --no-cache shadow; \
     deluser www-data; \
@@ -62,10 +83,6 @@ RUN set -ex; \
         icu-dev \
         imagemagick-dev \
         imagemagick-svg \
-# Additional Imagick dependencies 1 start # Do not remove or change this line!
-        imagemagick-heic \
-        imagemagick-tiff \
-# Additional Imagick dependencies 1 end # Do not remove or change this line!
         libevent-dev \
         libjpeg-turbo-dev \
         libmcrypt-dev \
@@ -99,23 +116,11 @@ RUN set -ex; \
     ; \
     \
 # build PECL extensions from their GitHub release sources as pecl.php.net is not reliably reachable from CI
-    mkdir -p \
-        /usr/src/php/ext/igbinary \
-        /usr/src/php/ext/apcu \
-        /usr/src/php/ext/memcached \
-        /usr/src/php/ext/redis \
-        /usr/src/php/ext/imagick \
-    ; \
-    curl -fsSL --retry 5 "https://github.com/igbinary/igbinary/archive/refs/tags/$IGBINARY_VERSION.tar.gz" \
-        | tar -xz --strip-components=1 -C /usr/src/php/ext/igbinary; \
-    curl -fsSL --retry 5 "https://github.com/krakjoe/apcu/archive/refs/tags/v$APCU_VERSION.tar.gz" \
-        | tar -xz --strip-components=1 -C /usr/src/php/ext/apcu; \
-    curl -fsSL --retry 5 "https://github.com/php-memcached-dev/php-memcached/archive/refs/tags/v$MEMCACHED_VERSION.tar.gz" \
-        | tar -xz --strip-components=1 -C /usr/src/php/ext/memcached; \
-    curl -fsSL --retry 5 "https://github.com/phpredis/phpredis/archive/refs/tags/$REDIS_VERSION.tar.gz" \
-        | tar -xz --strip-components=1 -C /usr/src/php/ext/redis; \
-    curl -fsSL --retry 5 "https://github.com/Imagick/imagick/archive/refs/tags/$IMAGICK_VERSION.tar.gz" \
-        | tar -xz --strip-components=1 -C /usr/src/php/ext/imagick; \
+    fetch_php_ext igbinary "https://github.com/igbinary/igbinary/archive/refs/tags/$IGBINARY_VERSION.tar.gz" "$IGBINARY_SHA256"; \
+    fetch_php_ext apcu "https://github.com/krakjoe/apcu/archive/refs/tags/v$APCU_VERSION.tar.gz" "$APCU_SHA256"; \
+    fetch_php_ext memcached "https://github.com/php-memcached-dev/php-memcached/archive/refs/tags/v$MEMCACHED_VERSION.tar.gz" "$MEMCACHED_SHA256"; \
+    fetch_php_ext redis "https://github.com/phpredis/phpredis/archive/refs/tags/$REDIS_VERSION.tar.gz" "$REDIS_SHA256"; \
+    fetch_php_ext imagick "https://github.com/Imagick/imagick/archive/refs/tags/$IMAGICK_VERSION.tar.gz" "$IMAGICK_SHA256"; \
 # the imagick version placeholder is only replaced when packaging for PECL
     grep -q '@PACKAGE_VERSION@' /usr/src/php/ext/imagick/php_imagick.h; \
     sed -i "s/@PACKAGE_VERSION@/$IMAGICK_VERSION/" /usr/src/php/ext/imagick/php_imagick.h; \
@@ -184,8 +189,8 @@ RUN set -ex; \
         echo 'session.save_path = "tcp://${REDIS_HOST}:${REDIS_PORT}?database=${REDIS_DB_INDEX}${REDIS_USER_AUTH}&auth[]=${REDIS_HOST_PASSWORD}&timeout=3.0&read_timeout=10.0"'; \
         echo 'redis.session.locking_enabled = 1'; \
         echo 'redis.session.lock_retries = -1'; \
-        echo '; 100ms in microseconds - prevents timeout on long requests such as large file uploads'; \
-        echo 'redis.session.lock_wait_time = 100000'; \
+        echo '; 10ms in microseconds - polling interval while waiting for a session lock'; \
+        echo 'redis.session.lock_wait_time = 10000'; \
         echo '; prevents stale locks from crashed workers (seconds)'; \
         echo 'redis.session.lock_expire = 60'; \
         echo 'session.gc_maxlifetime = 86400'; \
@@ -207,8 +212,9 @@ RUN set -ex; \
         "https://download.nextcloud.com/server/releases/nextcloud-${NEXTCLOUD_VERSION}.tar.bz2.asc"; \
     export GNUPGHOME="$(mktemp -d)"; \
 # gpg key from https://nextcloud.com/nextcloud.asc
-    gpg --batch --keyserver keyserver.ubuntu.com  --recv-keys 28806A878AE423A28372792ED75899B9A724937A; \
-    gpg --batch --verify nextcloud.tar.bz2.asc nextcloud.tar.bz2; \
+    curl -fsSL https://nextcloud.com/nextcloud.asc | gpg --batch --import; \
+    gpg --batch --status-fd 1 --verify nextcloud.tar.bz2.asc nextcloud.tar.bz2 \
+        | grep -q '^\[GNUPG:\] VALIDSIG .* 28806A878AE423A28372792ED75899B9A724937A$'; \
     tar -xjf nextcloud.tar.bz2 -C /usr/src/; \
     gpgconf --kill all; \
     rm nextcloud.tar.bz2.asc nextcloud.tar.bz2; \
@@ -245,14 +251,8 @@ RUN set -ex; \
         ftp \
     ; \
 # imap was removed from PHP core in 8.4, so it needs to be installed from its PECL sources from now on
-    mkdir -p \
-        /usr/src/php/ext/imap \
-        /usr/src/php/ext/smbclient \
-    ; \
-    curl -fsSL --retry 5 "https://github.com/php/pecl-mail-imap/archive/refs/tags/$IMAP_VERSION.tar.gz" \
-        | tar -xz --strip-components=1 -C /usr/src/php/ext/imap; \
-    curl -fsSL --retry 5 "https://github.com/eduardok/libsmbclient-php/archive/refs/tags/$SMBCLIENT_VERSION.tar.gz" \
-        | tar -xz --strip-components=1 -C /usr/src/php/ext/smbclient; \
+    fetch_php_ext imap "https://github.com/php/pecl-mail-imap/archive/refs/tags/$IMAP_VERSION.tar.gz" "$IMAP_SHA256"; \
+    fetch_php_ext smbclient "https://github.com/eduardok/libsmbclient-php/archive/refs/tags/$SMBCLIENT_VERSION.tar.gz" "$SMBCLIENT_SHA256"; \
     docker-php-ext-configure imap --with-kerberos --with-imap-ssl; \
     docker-php-ext-install -j "$(nproc)" \
         imap \
@@ -283,18 +283,15 @@ RUN set -ex; \
         bind-tools \
         imagemagick \
         imagemagick-svg \
-# Additional Imagick dependencies 2 start # Do not remove or change this line!
-        imagemagick-heic \
-        imagemagick-tiff \
-# Additional Imagick dependencies 2 end # Do not remove or change this line!
         coreutils; \
     \
     grep -q '^pm = dynamic' /usr/local/etc/php-fpm.d/www.conf; \
     sed -i 's/^pm = dynamic/pm = ondemand/' /usr/local/etc/php-fpm.d/www.conf; \
-# Sync this with max db connections and MaxRequestWorkers
-# We don't actually expect so many children but don't want to limit it artificially because people will report issues otherwise.
-# Also children will usually be terminated again after the process is done due to the ondemand setting
-    sed -i 's/^pm.max_children =.*/pm.max_children = 5000/' /usr/local/etc/php-fpm.d/www.conf; \
+    sed -i "s/^pm.max_children =.*/pm.max_children = \${PHP_MAX_CHILDREN}/" /usr/local/etc/php-fpm.d/www.conf; \
+# php-fpm runs as www-data via dinit, so the user and group directives are ignored and only log notices
+    grep -q '^user = www-data' /usr/local/etc/php-fpm.d/www.conf; \
+    grep -q '^group = www-data' /usr/local/etc/php-fpm.d/www.conf; \
+    sed -i 's/^\(user\|group\) = /;\1 = /' /usr/local/etc/php-fpm.d/www.conf; \
 # With pm = ondemand, workers are killed after pm.process_idle_timeout seconds
 # of inactivity.  The upstream default is 10 s, which is aggressive: after a
 # brief quiet period (e.g. desktop-sync clients polling every few seconds), all
@@ -315,8 +312,9 @@ RUN set -ex; \
     echo "[ -n \"\$TERM\" ] && [ -f /root.motd ] && cat /root.motd" >> /root/.bashrc; \
     \
     chown www-data:root -R /usr/src && \
-    chmod 777 -R /usr/local/etc/php/conf.d && \
-    chmod 777 -R /usr/local/etc/php-fpm.d && \
+    chown -R root:root /usr/local/etc/php/conf.d /usr/local/etc/php-fpm.d && \
+    find /usr/local/etc/php/conf.d /usr/local/etc/php-fpm.d -type d -exec chmod 755 {} + && \
+    find /usr/local/etc/php/conf.d /usr/local/etc/php-fpm.d -type f -exec chmod 644 {} + && \
     chmod -R 777 /tmp; \
     chmod -R 777 /etc/openldap; \
     \
@@ -334,6 +332,7 @@ HEALTHCHECK CMD ["/healthcheck.sh"]
 LABEL com.centurylinklabs.watchtower.enable="false" \
     wud.watch="false" \
     dockhand.update="false" \
+    dev.dozzle.update="check" \
     org.opencontainers.image.title="Nextcloud for Nextcloud AIO" \
     org.opencontainers.image.description="Nextcloud server with all required PHP extensions for Nextcloud All-in-One" \
     org.opencontainers.image.url="https://github.com/nextcloud/all-in-one" \

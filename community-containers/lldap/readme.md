@@ -1,10 +1,13 @@
 ## Light LDAP server
 This container bundles an [LLDAP](https://github.com/lldap/lldap) LDAP server and auto-configures your Nextcloud instance for you.
 
+> [!WARNING]
+> The lldap web interface on port 17170 uses plain http and is published on all network interfaces of the host unless you restrict it via [`APACHE_IP_BINDING`](https://github.com/nextcloud/all-in-one/blob/main/reverse-proxy.md#3-limit-the-access-to-the-apache-container) (with the [caddy](https://github.com/nextcloud/all-in-one/tree/main/community-containers/caddy) community container, it is not published at all). Otherwise, make sure that it is not reachable from untrusted networks (note that ports published by Docker bypass host firewalls like ufw, so block it e.g. in your router or in a firewall in front of the server). When accessing it directly, the admin password is sent unencrypted, so always use it via an https reverse proxy.
+
 ### Notes
 - In order to access your LLDAP web interface outside the local network, you have to set up your own reverse proxy. You can set up a reverse proxy following [these instructions](https://github.com/nextcloud/all-in-one/blob/main/reverse-proxy.md) OR use the [Caddy](https://github.com/nextcloud/all-in-one/tree/main/community-containers/caddy) community container that will automatically configure `ldap.$NC_DOMAIN` to redirect to your Lldap. You need to point the reverse proxy at port 17170 of this server.
 - After adding and starting the container, you can log in to the lldap web interface by using the username `admin` and the secret that you can see next to the container in the AIO interface.
-- To configure Nextcloud, you can use the generic configuration proposed below.
+- To configure Nextcloud, you can use the generic configuration proposed below. **Please note:** If you use the [Authelia](https://github.com/nextcloud/all-in-one/tree/main/community-containers/authelia) community container, skip this configuration since users log in via Authelia instead. Otherwise every user would get two separate Nextcloud accounts.
 - For advanced configurations, see how to configure a client with lldap https://github.com/lldap/lldap#client-configuration
 - Also, see how Nextcloud's LDAP application works https://docs.nextcloud.com/server/latest/admin_manual/configuration_user/user_auth_ldap.html
 - See https://github.com/nextcloud/all-in-one/tree/main/community-containers#community-containers how to add it to the AIO stack
@@ -17,6 +20,9 @@ Functionality with this configuration:
 - Synchronization of administrator accounts (via the lldap_admin group).
 
 > For simplicity, this configuration is done via the command line (don't worry, it's very simple).
+
+> [!WARNING]
+> The configuration below lets Nextcloud connect to lldap with the lldap `admin` account, whose password is then stored in Nextcloud's database. If Nextcloud gets compromised, the attacker controls all lldap users and, via the `lldap_admin` group, can also create Nextcloud admins. For better security, create a dedicated user in the lldap web interface, add it to the `lldap_strict_readonly` group and use it for `ldapAgentName` and `ldapAgentPassword` instead.
 
 First, you need to retrieve the LLDAP admin password that you can see next to the container in the AIO interface. There you can configure smtp first and then invite users via mail.
 

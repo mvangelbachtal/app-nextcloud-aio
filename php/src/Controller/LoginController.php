@@ -24,6 +24,10 @@ readonly class LoginController {
             return $response->withStatus(403);
         }
         $password = $request->getParsedBody()['password'] ?? '';
+        // Reject empty passwords
+        if ($password === '') {
+            return $response->withStatus(403);
+        }
         if($this->authManager->CheckCredentials($password)) {
             $this->authManager->SetAuthState(true);
             return $response->withHeader('Location', '.')->withStatus(201);
@@ -63,12 +67,13 @@ readonly class LoginController {
         // Punish failed auth attempts with a delay, as a very simple means against bots.
         sleep(5);
 
-        return $response->withHeader('Location', '../..')->withStatus(302);
+        return $response->withHeader('Location', '../../login')->withStatus(302);
     }
 
     public function Logout(Request $request, Response $response, array $args) : Response
     {
         $this->authManager->SetAuthState(false);
+        unset($_SESSION['dev_flags']);
         return $response
             ->withHeader('Location', '../..')
             ->withStatus(302);

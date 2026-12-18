@@ -117,7 +117,7 @@ class ConfigurationManager
 
     public bool $isTalkRecordingEnabled {
         // Type-cast because old configs could have 1/0 for this key.
-        get => (bool) $this->isTalkEnabled && $this->get('isTalkRecordingEnabled', false);
+        get => $this->isTalkEnabled && (bool) $this->get('isTalkRecordingEnabled', false);
         set { $this->set('isTalkRecordingEnabled', $this->isTalkEnabled && $value); }
     }
 
@@ -136,7 +136,7 @@ class ConfigurationManager
 
     public string $domain {
         get => $this->get('domain', '');
-        set { $this->setDomain($value); }
+        set { $this->setDomain($value, true); }
     }
 
     public string $borgBackupHostLocation {
@@ -238,6 +238,46 @@ class ConfigurationManager
         get => $this->getEnvironmentalVariableOrConfig('TESTING___DESEC_UPDATE_URL', 'desec_update_url', 'https://update.dedyn.io/');
     }
 
+    /**
+     * URLs of deSEC's check-IP services, which answer with the caller's public IPv4/IPv6
+     * address as plain text. Overridable for automated tests only — see desecApiBase.
+     */
+    public string $desecCheckIpv4Url {
+        get => $this->getEnvironmentalVariableOrConfig('TESTING___DESEC_CHECKIPV4_URL', 'desec_checkipv4_url', 'https://checkipv4.dedyn.io/');
+    }
+
+    public string $desecCheckIpv6Url {
+        get => $this->getEnvironmentalVariableOrConfig('TESTING___DESEC_CHECKIPV6_URL', 'desec_checkipv6_url', 'https://checkipv6.dedyn.io/');
+    }
+
+    /**
+     * deSEC's authoritative nameservers, queried directly so that the comparison is not
+     * affected by caching or split-brain DNS of the local resolver. Comma-separated;
+     * overridable for automated tests only — see desecApiBase.
+     *
+     * @return list<string>
+     */
+    public array $desecNameservers {
+        get => array_values(array_filter(array_map('trim', explode(',',
+            $this->getEnvironmentalVariableOrConfig('TESTING___DESEC_NAMESERVERS', 'desec_nameservers', 'ns1.desec.io,ns2.desec.org')
+        ))));
+    }
+
+    /**
+     * The address families ('ipv4', 'ipv6') whose dynDNS record AIO itself published
+     * for the configured domain. Only these records are removed by AIO when the
+     * corresponding public address can no longer be determined.
+     *
+     * @var list<'ipv4'|'ipv6'>
+     */
+    public array $desecPublishedIpFamilies {
+        get {
+            $value = $this->get('desec_published_ip_families', []);
+            return is_array($value) ? array_values(array_intersect(['ipv4', 'ipv6'], $value)) : [];
+        }
+        set { $this->set('desec_published_ip_families', $value); }
+    }
+
     public string $desecToken {
         get {
             $secrets = $this->get('secrets', []);
@@ -291,6 +331,16 @@ class ConfigurationManager
         set { $this->set('talk_port', $value); }
     }
 
+    public string $talkMaxStreamBitrate {
+        get => $this->getEnvironmentalVariableOrConfig('TALK_MAX_STREAM_BITRATE', 'talk_max_stream_bitrate', '1048576');
+        set { $this->set('talk_max_stream_bitrate', $value); }
+    }
+
+    public string $talkMaxScreenBitrate {
+        get => $this->getEnvironmentalVariableOrConfig('TALK_MAX_SCREEN_BITRATE', 'talk_max_screen_bitrate', '2097152');
+        set { $this->set('talk_max_screen_bitrate', $value); }
+    }
+
     public string $nextcloudMount {
         get => $this->getEnvironmentalVariableOrConfig('NEXTCLOUD_MOUNT', 'nextcloud_mount', '');
         set { $this->set('nextcloud_mount', $value); }
@@ -324,6 +374,11 @@ class ConfigurationManager
     public string $borgRetentionPolicy {
         get => $this->getEnvironmentalVariableOrConfig('BORG_RETENTION_POLICY', 'borg_retention_policy', '--keep-within=7d --keep-weekly=4 --keep-monthly=6');
         set { $this->set('borg_retention_policy', $value); }
+    }
+
+    public bool $borgAppendOnly {
+        get => $this->booleanize($this->getEnvironmentalVariableOrConfig('BORG_APPEND_ONLY', 'borg_append_only', ''));
+        set { $this->set('borg_append_only', $value); }
     }
 
     public string $fulltextsearchJavaOptions {
@@ -372,7 +427,10 @@ class ConfigurationManager
     }
 
     public string $driDeviceGid {
-        get => getenv('NEXTCLOUD_DRI_GID') ?: '';
+        get {
+            $gid = getenv('NEXTCLOUD_DRI_GID');
+            return $gid === false || $gid === '0' ? '' : $gid;
+        }
     }
 
     public bool $enableNvidiaGpu {
@@ -474,7 +532,7 @@ class ConfigurationManager
         if (boolval($this->get('isEuroofficeEnabled', false)) === true) {
             return OfficeSuite::Eurooffice;
         }
-        
+
         // All offices disabled.
         if (
             $this->has('isCollaboraEnabled') && boolval($this->get('isCollaboraEnabled')) === false
@@ -489,7 +547,7 @@ class ConfigurationManager
         ) {
             return OfficeSuite::None;
         }
-        
+
         // Default
         return OfficeSuite::Eurooffice;
     }
@@ -616,11 +674,12 @@ class ConfigurationManager
     }
 
     /**
-     * @throws InvalidSettingConfigurationException
+     * Ensures the value is a plain hostname without scheme, path or port.
      *
-     * We can't turn this into a private validation method because of the second argument.
+     * @throws InvalidSettingConfigurationException
+     * @psalm-taint-escape ssrf
      */
-    public function setDomain(string $domain, bool $skipDomainValidation) : void {
+    private function validateDomainFormat(string $domain) : string {
         // Validate that at least one dot is contained
         if (!str_contains($domain, '.')) {
             throw new InvalidSettingConfigurationException("Domain must contain at least one dot!");
@@ -645,6 +704,17 @@ class ConfigurationManager
         if(filter_var($domain, FILTER_VALIDATE_IP)) {
             throw new InvalidSettingConfigurationException("Please enter a domain and not an IP-address!");
         }
+
+        return $domain;
+    }
+
+    /**
+     * @throws InvalidSettingConfigurationException
+     *
+     * We can't turn this into a private validation method because of the second argument.
+     */
+    public function setDomain(string $domain, bool $skipDomainValidation) : void {
+        $domain = $this->validateDomainFormat($domain);
 
         // Skip domain validation if opted in to do so
         if ($this->shouldDomainValidationBeSkipped($skipDomainValidation)) {
@@ -729,6 +799,8 @@ class ConfigurationManager
         $this->set('domain', $domain);
         // Reset the borg restore password when setting the domain
         $this->borgRestorePassword = '';
+        // Records published for a previous domain say nothing about the new one
+        $this->desecPublishedIpFamilies = [];
         $this->commitTransaction();
     }
 
@@ -951,13 +1023,18 @@ class ConfigurationManager
     /**
      * @throws InvalidSettingConfigurationException
      */
-    public function setDailyBackupTime(string $time, bool $enableAutomaticUpdates, bool $successNotification) : void {
+    public function setDailyBackupTime(string $time, bool $enableAutomaticUpdates, bool $successNotification, string $weekday = '0') : void {
         if ($time === "") {
             throw new InvalidSettingConfigurationException("The daily backup time must not be empty!");
         }
 
-        if (!preg_match("#^[0-1][0-9]:[0-5][0-9]$#", $time) && !preg_match("#^2[0-3]:[0-5][0-9]$#", $time)) {
+        if (!preg_match("#^([0-1][0-9]|2[0-3]):[0-5][0-9]$#", $time)) {
             throw new InvalidSettingConfigurationException("You did not enter a correct time! One correct example is '04:00'!");
+        }
+
+        // 0 means every day, 1 (Monday) to 7 (Sunday) a weekly backup on that day
+        if (!preg_match("#^[0-7]$#", $weekday)) {
+            throw new InvalidSettingConfigurationException("You did not select a correct day of the week!");
         }
 
         if ($enableAutomaticUpdates === false) {
@@ -969,6 +1046,10 @@ class ConfigurationManager
             $time .= PHP_EOL . 'successNotificationsAreNotEnabled';
         } else {
             $time .= PHP_EOL;
+        }
+        // Only stored for a weekly backup so that the file stays unchanged for a daily one
+        if ($weekday !== '0') {
+            $time .= PHP_EOL . $weekday;
         }
         file_put_contents(DataConst::GetDailyBackupTimeFile(), $time);
         $this->dailyBackupFileCache = '';
@@ -1006,6 +1087,18 @@ class ConfigurationManager
         return $dailyBackupFileArray[0];
     }
 
+    /**
+     * Returns the ISO-8601 weekday (1 = Monday ... 7 = Sunday) of the weekly backup, or 0 for a backup on every day.
+     */
+    public function getBackupWeekday() : int {
+        $content = $this->getDailyBackupFileContent();
+        $dailyBackupFileArray = explode("\n", $content);
+        if (isset($dailyBackupFileArray[3]) && preg_match("#^[1-7]$#", trim($dailyBackupFileArray[3]))) {
+            return (int)$dailyBackupFileArray[3];
+        }
+        return 0;
+    }
+
     public function areAutomaticUpdatesEnabled() : bool {
         $content = $this->getDailyBackupFileContent();
         if ($content === '') {
@@ -1036,6 +1129,10 @@ class ConfigurationManager
             if ($entry !== "") {
                 if (!preg_match("#^/[.0-9a-zA-Z/_-]+$#", $entry) && !preg_match("#^[.0-9a-zA-Z_-]+$#", $entry)) {
                     throw new InvalidSettingConfigurationException("You entered unallowed characters! Problematic is " . $entry);
+                }
+                $segments = explode('/', $entry);
+                if (in_array('.', $segments, true) || in_array('..', $segments, true) || in_array(',', $segments, true)) {
+                    throw new InvalidSettingConfigurationException("References to the current ('.') or parent directory ('..'), or commas (',') are not allowed as directory names! Problematic is " . $entry);
                 }
                 $validDirectories .= rtrim($entry, '/') . PHP_EOL;
             }
@@ -1099,6 +1196,25 @@ class ConfigurationManager
             return trim($network);
         }
         return '';
+    }
+
+    /**
+     * Returns the entries that get added to /etc/hosts of all containers started by AIO
+     * The default is `<NC_DOMAIN>:host-gateway` if the domain is a deSEC domain and the caddy community container is enabled.
+     * That way the containers can reach the public domain via the host (e.g. if hairpin NAT is not available).
+     * This can be overridden with AIO_EXTRA_HOSTS env variable, a string with comma separated host:ip mappings.
+     * Setting it to an empty string disables the default entry.
+     * @return list<string>
+     */
+    public function getExtraHosts() : array {
+        $extraHosts = getenv('AIO_EXTRA_HOSTS');
+        if (is_string($extraHosts)) {
+            return array_values(array_unique(array_filter(explode(',', $extraHosts))));
+        }
+        if ($this->isDesecDomain() && in_array('caddy', $this->aioCommunityContainers, true)) {
+            return [$this->domain . ':host-gateway'];
+        }
+        return [];
     }
 
     public function getNextcloudStartupApps() : string {
@@ -1165,13 +1281,13 @@ class ConfigurationManager
                 if (is_string($fileContents)) {
                     apcu_add($filePath, $fileContents);
                 }
-            } 
+            }
             $json = is_string($fileContents) ? json_decode($fileContents, true, 512, JSON_THROW_ON_ERROR) : false;
             if(is_array($json) && is_array($json['aio_services_v1'])) {
                 foreach ($json['aio_services_v1'] as $service) {
                     $documentation = is_string($service['documentation']) ? $service['documentation'] : '';
                     if (is_string($service['display_name'])) {
-                        $cc[$id] = [ 
+                        $cc[$id] = [
                             'id' => $id,
                             'name' => $service['display_name'],
                             'documentation' => $documentation
@@ -1215,10 +1331,20 @@ class ConfigurationManager
             } else if (!property_exists($this, $key)) {
                 error_log("Error: '$key' is not a valid configuration key (in '$keyWithValue')");
             } else {
-                $this->$key = $value;
+                $this->$key = self::trustAioVariableValue($value);
             }
         }
         $this->commitTransaction();
+    }
+
+    /**
+     * aio_variables come from container definitions; placeholders in them are
+     * filled from admin-controlled settings.
+     *
+     * @psalm-taint-escape input
+     */
+    private static function trustAioVariableValue(string $value) : string {
+        return $value;
     }
 
     //
@@ -1262,6 +1388,8 @@ class ConfigurationManager
             'APACHE_PORT' => $this->apachePort,
             'APACHE_IP_BINDING' => $this->apacheIpBinding,
             'TALK_PORT' => $this->talkPort,
+            'TALK_MAX_STREAM_BITRATE' => $this->talkMaxStreamBitrate,
+            'TALK_MAX_SCREEN_BITRATE' => $this->talkMaxScreenBitrate,
             'TURN_DOMAIN' => $this->turnDomain,
             'NEXTCLOUD_MOUNT' => $this->nextcloudMount,
             'BACKUP_RESTORE_PASSWORD' => $this->borgRestorePassword,
@@ -1271,7 +1399,8 @@ class ConfigurationManager
             'EUROOFFICE_ENABLED' => $this->officeSuite === OfficeSuite::Eurooffice ? 'yes' : '',
             'COLLABORA_ENABLED' => $this->officeSuite === OfficeSuite::Collabora ? 'yes' : '',
             'TALK_ENABLED' => $this->isTalkEnabled ? 'yes' : '',
-            'UPDATE_NEXTCLOUD_APPS' => ($this->isDailyBackupRunning() && $this->areAutomaticUpdatesEnabled()) ? 'yes' : '',
+            // ISO weekday (1 = Monday ... 7 = Sunday) on which the apps get updated: saturday for a daily backup, otherwise the day of the weekly backup
+            'UPDATE_NEXTCLOUD_APPS' => ($this->isDailyBackupRunning() && $this->areAutomaticUpdatesEnabled()) ? (string)($this->getBackupWeekday() ?: 6) : '',
             'TIMEZONE' => $this->timezone === '' ? 'Etc/UTC' : $this->timezone,
             'COLLABORA_DICTIONARIES' => $this->collaboraDictionaries === '' ? 'de_DE en_GB en_US es_ES fr_FR it nl pt_BR pt_PT ru' : $this->collaboraDictionaries,
             'IMAGINARY_ENABLED' => $this->isImaginaryEnabled ? 'yes' : '',
@@ -1282,6 +1411,7 @@ class ConfigurationManager
             'NEXTCLOUD_MEMORY_LIMIT' => $this->nextcloudMemoryLimit,
             'NEXTCLOUD_MAX_TIME' => $this->nextcloudMaxTime,
             'BORG_RETENTION_POLICY' => $this->borgRetentionPolicy,
+            'BORG_APPEND_ONLY' => $this->borgAppendOnly ? 'yes' : '',
             'FULLTEXTSEARCH_JAVA_OPTIONS' => $this->fulltextsearchJavaOptions,
             'NEXTCLOUD_TRUSTED_CACERTS_DIR' => $this->trustedCacertsDir,
             'ADDITIONAL_DIRECTORIES_BACKUP' => $this->getAdditionalBackupDirectoriesString() !== '' ? 'yes' : '',
@@ -1304,7 +1434,7 @@ class ConfigurationManager
             default => $this->getRegisteredSecret($placeholder),
         };
     }
-    
+
     private function booleanize(mixed $value) : bool {
         return in_array($value, [true, 'true'], true);
     }

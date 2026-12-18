@@ -447,9 +447,12 @@ readonly class DockerActionManager {
         }
 
         // Disable SELinux for AIO containers so that it does not break them
-        $requestBody['HostConfig']['SecurityOpt'] = ["label:disable"];
+        $requestBody['HostConfig']['SecurityOpt'] = ["label=disable"];
         if ($container->apparmorUnconfined) {
-            $requestBody['HostConfig']['SecurityOpt'] = ["apparmor:unconfined", "label:disable"];
+            $requestBody['HostConfig']['SecurityOpt'] = ["apparmor=unconfined", "label=disable"];
+        }
+        if ($container->noNewPrivileges) {
+            $requestBody['HostConfig']['SecurityOpt'][] = "no-new-privileges=true";
         }
 
         $mounts = [];
@@ -505,7 +508,7 @@ readonly class DockerActionManager {
             if (!$this->configurationManager->collaboraSeccompDisabled) {
                 // Load reference seccomp profile for collabora
                 $seccompProfile = (string)file_get_contents(DataConst::GetCollaboraSeccompProfilePath());
-                $requestBody['HostConfig']['SecurityOpt'] = ["label:disable", "seccomp=$seccompProfile"];
+                $requestBody['HostConfig']['SecurityOpt'] = ["label=disable", "seccomp=$seccompProfile"];
             }
 
             // Additional Collabora options
@@ -535,11 +538,19 @@ readonly class DockerActionManager {
             $requestBody['HostConfig']['Mounts'] = $mounts;
         }
 
+        // Add the hosts (default as NC_DOMAIN:host-gateway, overridable via AIO_EXTRA_HOSTS) to all containers. Merge with already existing entries.
+        $extraHosts = $this->configurationManager->getExtraHosts();
+        if (count($extraHosts) > 0) {
+            $existingExtraHosts = $requestBody['HostConfig']['ExtraHosts'] ?? [];
+            $requestBody['HostConfig']['ExtraHosts'] = array_values(array_unique(array_merge($existingExtraHosts, $extraHosts)));
+        }
+
         // All AIO-managed containers should not be updated externally via watchtower but gracefully by AIO's backup and update feature.
         // Also DIUN should not send update notifications. See https://crazymax.dev/diun/providers/docker/#docker-labels
         // Also Dockhand should not be auto updating the containers. See https://dockhand.pro/manual/#container-labels-behavior
+        // Also Dozzle should only show available updates but refuse to apply them. See https://dozzle.dev/guide/updates
         // Additionally set a default org.label-schema.vendor and com.docker.compose.project
-        $requestBody['Labels'] = ["com.centurylinklabs.watchtower.enable" => "false", "wud.watch" => "false", "diun.enable" => "false", "dockhand.update" => "false", "org.label-schema.vendor" => "Nextcloud", "com.docker.compose.project" => "nextcloud-aio"];
+        $requestBody['Labels'] = ["com.centurylinklabs.watchtower.enable" => "false", "wud.watch" => "false", "diun.enable" => "false", "dockhand.update" => "false", "dev.dozzle.update" => "check", "org.label-schema.vendor" => "Nextcloud", "com.docker.compose.project" => "nextcloud-aio"];
 
         // Containers should have a fixed host name. See https://github.com/nextcloud/all-in-one/discussions/6589
         $requestBody['Hostname'] = $container->identifier;

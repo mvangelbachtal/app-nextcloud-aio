@@ -1,14 +1,18 @@
 # syntax=docker/dockerfile:latest
 # Docker CLI is a requirement
-FROM docker:29.9.1-cli AS docker
+FROM docker:29.10-cli AS docker
 
 # Caddy is a requirement
-FROM caddy:2.11.7-alpine AS caddy
+FROM caddy:2.11-alpine AS caddy
 
-# From https://github.com/docker-library/php/blob/master/8.5/alpine3.24/fpm/Dockerfile
-FROM php:8.5.12-fpm-alpine3.24
+# Composer is needed to install the php dependencies
+FROM composer:2.11 AS composer
+
+# From https://github.com/docker-library/php/blob/master/8.5/alpine3.25/fpm/Dockerfile
+FROM php:8.5-fpm-alpine3.25
 
 ARG APCU_VERSION=5.1.28
+ARG APCU_SHA256=0e60ba9d0fa4021c57a70c071f3d8f71de236275d084e560d5959fec4edd8c32
 
 EXPOSE 80
 EXPOSE 8080
@@ -19,6 +23,7 @@ ENV HOME=/var/www
 
 COPY --from=caddy /usr/bin/caddy /usr/bin/caddy
 COPY --from=docker /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=composer /usr/bin/composer /usr/local/bin/composer
 
 COPY community-containers /var/www/docker-aio/community-containers
 COPY php /var/www/docker-aio/php
@@ -31,6 +36,16 @@ WORKDIR /var/www/docker-aio
 SHELL ["/bin/ash", "-o", "pipefail", "-c"]
 # hadolint ignore=SC2086,DL3003
 RUN set -ex; \
+# downloads a PHP extension source tarball, verifies its sha256 checksum and extracts it to /usr/src/php/ext/<name>
+# usage: fetch_php_ext <name> <url> <sha256>
+    fetch_php_ext() { \
+        curl -fsSL --retry 5 -o "/tmp/$1.tar.gz" "$2"; \
+        echo "$3  /tmp/$1.tar.gz" | sha256sum -c -; \
+        mkdir -p "/usr/src/php/ext/$1"; \
+        tar -xzf "/tmp/$1.tar.gz" --strip-components=1 -C "/usr/src/php/ext/$1"; \
+        rm "/tmp/$1.tar.gz"; \
+    }; \
+    \
     apk upgrade --no-cache -a; \
     apk add --no-cache shadow; \
     groupmod -g 33 www-data; \
@@ -44,14 +59,13 @@ RUN set -ex; \
         su-exec \
         netcat-openbsd \
         curl \
+        drill \
         grep; \
     \
     apk add --no-cache --virtual .build-deps \
         autoconf \
         build-base; \
-    mkdir -p /usr/src/php/ext/apcu; \
-    curl -fsSL --retry 5 "https://github.com/krakjoe/apcu/archive/refs/tags/v$APCU_VERSION.tar.gz" \
-        | tar -xz --strip-components=1 -C /usr/src/php/ext/apcu; \
+    fetch_php_ext apcu "https://github.com/krakjoe/apcu/archive/refs/tags/v$APCU_VERSION.tar.gz" "$APCU_SHA256"; \
     docker-php-ext-install apcu; \
     docker-php-source delete; \
     { \
@@ -72,17 +86,19 @@ RUN set -ex; \
     )"; \
     apk add --no-cache --virtual .nextcloud-aio-rundeps $runDeps; \
     apk del .build-deps; \
+    rm -f /usr/src/php.tar.xz /usr/src/php.tar.xz.asc; \
     grep -q '^pm = dynamic' /usr/local/etc/php-fpm.d/www.conf; \
     sed -i 's/^pm = dynamic/pm = ondemand/' /usr/local/etc/php-fpm.d/www.conf; \
     sed -i 's/^pm.max_children =.*/pm.max_children = 80/' /usr/local/etc/php-fpm.d/www.conf; \
+# php-fpm runs as www-data via dinit, so the user and group directives are ignored and only log notices
+    grep -q '^user = www-data' /usr/local/etc/php-fpm.d/www.conf; \
+    grep -q '^group = www-data' /usr/local/etc/php-fpm.d/www.conf; \
+    sed -i 's/^\(user\|group\) = /;\1 = /' /usr/local/etc/php-fpm.d/www.conf; \
     sed -i 's|access.log = /proc/self/fd/2|access.log = /proc/self/fd/1|' /usr/local/etc/php-fpm.d/docker.conf; \
     grep -q '^listen =' /usr/local/etc/php-fpm.d/docker.conf; \
-    sed -i 's|listen =.*|listen = /run/php.sock|' /usr/local/etc/php-fpm.d/docker.conf; \
-    echo "listen.owner = www-data" | tee -a /usr/local/etc/php-fpm.d/docker.conf; \
+    sed -i 's|listen =.*|listen = /run/php/php.sock|' /usr/local/etc/php-fpm.d/docker.conf; \
     \
     apk add --no-cache git; \
-    curl https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer; \
-    chmod +x /usr/local/bin/composer; \
     cd /var/www/docker-aio; \
     rm -r ./php/tests; \
     chown www-data:www-data -R /var/www/docker-aio; \
@@ -91,10 +107,15 @@ RUN set -ex; \
     su-exec www-data composer clear-cache; \
     cd ..; \
     rm -f /usr/local/bin/composer; \
-    chmod -R 770 /var/www/docker-aio; \
     chown -R www-data:www-data /var/www; \
+    # The app code must not be writable by www-data. Runtime data is stored in /mnt/docker-aio-config
+    chown -R root:www-data /var/www/docker-aio; \
+    chmod -R u=rwX,g=rX,o= /var/www/docker-aio; \
     rm -r php/data; \
-    rm -r php/session;
+    rm -r php/session; \
+    \
+    # Remove setuid/setgid bits (e.g. from shadow) as nothing needs them
+    find / -xdev -type f \( -perm -4000 -o -perm -2000 \) -exec chmod u-s,g-s {} +;
 
 # hadolint ignore=DL3048
 LABEL org.opencontainers.image.title="Nextcloud All-in-One Mastercontainer" \
@@ -105,6 +126,7 @@ LABEL org.opencontainers.image.title="Nextcloud All-in-One Mastercontainer" \
     org.opencontainers.image.documentation="https://github.com/nextcloud/all-in-one/blob/main/readme.md" \
     wud.watch="false" \
     dockhand.update="false" \
+    dev.dozzle.update="check" \
     com.docker.compose.project="nextcloud-aio"
 
 # hadolint ignore=DL3002

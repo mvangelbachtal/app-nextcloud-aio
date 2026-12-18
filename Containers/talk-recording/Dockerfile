@@ -1,10 +1,11 @@
 # syntax=docker/dockerfile:latest
-FROM python:3.15.0-alpine3.24
+FROM python:3.15-alpine3.25
 
 COPY --chmod=775 start.sh /start.sh
 COPY --chmod=775 healthcheck.sh /healthcheck.sh
 
 ENV RECORDING_VERSION=v0.3.1
+ENV RECORDING_COMMIT=bf25bf70cc3d5b7bec763d5ab3d235517135d1b8
 ENV ALLOW_ALL=false \
     HPB_PROTOCOL=https \
     NC_PROTOCOL=https \
@@ -41,6 +42,7 @@ RUN set -ex; \
     useradd -d /tmp --system recording -u 122; \
     \
     git clone --recursive https://github.com/nextcloud/nextcloud-talk-recording --depth=1 --single-branch --branch "$RECORDING_VERSION" /src; \
+    [ "$(git -C /src rev-parse HEAD)" = "$RECORDING_COMMIT" ]; \
     python3 -m pip install --no-cache-dir /src; \
     rm -rf /src; \
     touch /etc/recording.conf; \
@@ -66,6 +68,7 @@ HEALTHCHECK CMD ["/healthcheck.sh"]
 LABEL com.centurylinklabs.watchtower.enable="false" \
     wud.watch="false" \
     dockhand.update="false" \
+    dev.dozzle.update="check" \
     org.opencontainers.image.title="Talk Recording for Nextcloud AIO" \
     org.opencontainers.image.description="Nextcloud Talk recording service for Nextcloud All-in-One" \
     org.opencontainers.image.url="https://github.com/nextcloud/all-in-one" \

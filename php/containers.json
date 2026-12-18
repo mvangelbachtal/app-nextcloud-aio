@@ -2,6 +2,7 @@
   "aio_services_v1": [
     {
       "container_name": "nextcloud-aio-apache",
+      "no_new_privileges": true,
       "image_tag": "%AIO_CHANNEL%",
       "documentation": "https://github.com/nextcloud/all-in-one/discussions/2105",
       "depends_on": [
@@ -54,7 +55,8 @@
         "APACHE_MAX_TIME=%NEXTCLOUD_MAX_TIME%",
         "NOTIFY_PUSH_HOST=nextcloud-aio-notify-push",
         "WHITEBOARD_HOST=nextcloud-aio-whiteboard",
-        "HARP_HOST=nextcloud-aio-harp"
+        "HARP_HOST=nextcloud-aio-harp",
+        "THIS_IS_AIO=true"
       ],
       "volumes": [
         {
@@ -86,6 +88,7 @@
     },
     {
       "container_name": "nextcloud-aio-database",
+      "no_new_privileges": true,
       "image_tag": "%AIO_CHANNEL%",
       "display_name": "PostgreSQL",
       "image": "ghcr.io/nextcloud-releases/aio-postgresql",
@@ -144,6 +147,7 @@
     },
     {
       "container_name": "nextcloud-aio-nextcloud",
+      "no_new_privileges": true,
       "image_tag": "%AIO_CHANNEL%",
       "depends_on": [
         "nextcloud-aio-database",
@@ -237,6 +241,8 @@
         "EUROOFFICE_ENABLED=%EUROOFFICE_ENABLED%",
         "COLLABORA_ENABLED=%COLLABORA_ENABLED%",
         "COLLABORA_HOST=nextcloud-aio-collabora",
+        "COLLABORA_WOPI_URL=http://nextcloud-aio-apache:23973",
+        "COLLABORA_WOPI_CALLBACK_URL=http://nextcloud-aio-apache:23973",
         "TALK_ENABLED=%TALK_ENABLED%",
         "ONLYOFFICE_HOST=nextcloud-aio-onlyoffice",
         "EUROOFFICE_HOST=nextcloud-aio-eurooffice",
@@ -290,6 +296,7 @@
     },
     {
       "container_name": "nextcloud-aio-notify-push",
+      "no_new_privileges": true,
       "image_tag": "%AIO_CHANNEL%",
       "display_name": "Client Push",
       "image": "ghcr.io/nextcloud-releases/aio-notify-push",
@@ -316,6 +323,11 @@
           "source": "nextcloud_aio_nextcloud",
           "destination": "/var/www/html",
           "writeable": false
+        },
+        {
+          "source": "%NEXTCLOUD_TRUSTED_CACERTS_DIR%",
+          "destination": "/usr/local/share/ca-certificates",
+          "writeable": false
         }
       ],
       "environment": [
@@ -325,12 +337,16 @@
       ],
       "restart": "unless-stopped",
       "read_only": true,
+      "tmpfs": [
+        "/tmp"
+      ],
       "cap_drop": [
         "NET_RAW"
       ]
     },
     {
       "container_name": "nextcloud-aio-redis",
+      "no_new_privileges": true,
       "image_tag": "%AIO_CHANNEL%",
       "display_name": "Redis",
       "image": "ghcr.io/nextcloud-releases/aio-redis",
@@ -392,7 +408,7 @@
       ],
       "internal_port": "9980",
       "environment": [
-        "aliasgroup1=https://%NC_DOMAIN%:443,http://nextcloud-aio-apache.nextcloud-aio:23973",
+        "aliasgroup1=https://%NC_DOMAIN%:443,http://nextcloud-aio-apache:23973",
         "extra_params=--o:ssl.enable=false --o:ssl.termination=true --o:logging.disable_server_audit=true --o:welcome.enable=false --o:fetch_update_check=0 --o:allow_update_popup=false %COLLABORA_SECCOMP_POLICY% --o:logging.level=%COLLABORA_LOG_LEVEL% --o:logging.level_startup=%COLLABORA_LOG_LEVEL% --o:remote_font_config.url=https://%NC_DOMAIN%/apps/richdocuments/settings/fonts.json --o:net.post_allow.host[0]=.+",
         "dictionaries=%COLLABORA_DICTIONARIES%",
         "AIO_LOG_LEVEL=%AIO_LOG_LEVEL%",
@@ -401,10 +417,6 @@
         "DONT_GEN_SSL_CERT=1"
       ],
       "restart": "unless-stopped",
-      "nextcloud_exec_commands": [
-        "echo 'Activating Collabora config...'",
-        "php /var/www/html/occ richdocuments:activate-config --wopi-url='http://nextcloud-aio-apache.nextcloud-aio:23973' --callback-url='http://nextcloud-aio-apache.nextcloud-aio:23973'"
-      ],
       "profiles": [
         "collabora"
       ],
@@ -424,6 +436,7 @@
     },
     {
       "container_name": "nextcloud-aio-talk",
+      "no_new_privileges": true,
       "image_tag": "%AIO_CHANNEL%",
       "documentation": "https://github.com/nextcloud/all-in-one/discussions/1358",
       "display_name": "Nextcloud Talk",
@@ -469,6 +482,8 @@
         "AIO_LOG_LEVEL=%AIO_LOG_LEVEL%",
         "TZ=%TIMEZONE%",
         "TALK_PORT=%TALK_PORT%",
+        "TALK_MAX_STREAM_BITRATE=%TALK_MAX_STREAM_BITRATE%",
+        "TALK_MAX_SCREEN_BITRATE=%TALK_MAX_SCREEN_BITRATE%",
         "INTERNAL_SECRET=%TALK_INTERNAL_SECRET%"
       ],
       "secrets": [
@@ -494,6 +509,7 @@
     },
     {
       "container_name": "nextcloud-aio-talk-recording",
+      "no_new_privileges": true,
       "image_tag": "%AIO_CHANNEL%",
       "display_name": "Nextcloud Talk Recording",
       "image": "ghcr.io/nextcloud-releases/aio-talk-recording",
@@ -548,6 +564,7 @@
     },
     {
       "container_name": "nextcloud-aio-borgbackup",
+      "no_new_privileges": true,
       "display_name": "Borgbackup",
       "hide_from_list": true,
       "image_tag": "%AIO_CHANNEL%",
@@ -564,7 +581,8 @@
         "ADDITIONAL_DIRECTORIES_BACKUP=%ADDITIONAL_DIRECTORIES_BACKUP%",
         "BORGBACKUP_HOST_LOCATION=%BORGBACKUP_HOST_LOCATION%",
         "BORG_HOST_ID=nextcloud-aio-borgbackup",
-        "BORG_RETENTION_POLICY=%BORG_RETENTION_POLICY%"
+        "BORG_RETENTION_POLICY=%BORG_RETENTION_POLICY%",
+        "BORG_APPEND_ONLY=%BORG_APPEND_ONLY%"
       ],
       "volumes": [
         {
@@ -619,6 +637,7 @@
     },
     {
       "container_name": "nextcloud-aio-watchtower",
+      "no_new_privileges": true,
       "display_name": "Watchtower",
       "hide_from_list": true,
       "image_tag": "%AIO_CHANNEL%",
@@ -642,6 +661,7 @@
     },
     {
       "container_name": "nextcloud-aio-domaincheck",
+      "no_new_privileges": true,
       "display_name": "Domaincheck",
       "hide_from_list": true,
       "image_tag": "%AIO_CHANNEL%",
@@ -675,6 +695,7 @@
     },
     {
       "container_name": "nextcloud-aio-clamav",
+      "no_new_privileges": true,
       "image_tag": "%AIO_CHANNEL%",
       "display_name": "ClamAV",
       "image": "ghcr.io/nextcloud-releases/aio-clamav",
@@ -813,6 +834,7 @@
     },
     {
       "container_name": "nextcloud-aio-imaginary",
+      "no_new_privileges": true,
       "image_tag": "%AIO_CHANNEL%",
       "display_name": "Imaginary",
       "image": "ghcr.io/nextcloud-releases/aio-imaginary",
@@ -855,11 +877,12 @@
     },
     {
       "container_name": "nextcloud-aio-fulltextsearch",
+      "no_new_privileges": true,
       "image_tag": "%AIO_CHANNEL%",
       "documentation": "https://github.com/nextcloud/all-in-one/discussions/1709",
       "display_name": "Fulltextsearch",
       "image": "ghcr.io/nextcloud-releases/aio-fulltextsearch",
-      "init": false,
+      "init": true,
       "healthcheck": {
         "start_period": "60s",
         "test": "/healthcheck.sh",
@@ -909,6 +932,7 @@
     },
     {
       "container_name": "nextcloud-aio-docker-socket-proxy",
+      "no_new_privileges": true,
       "image_tag": "%AIO_CHANNEL%",
       "display_name": "Docker Socket Proxy (deprecated)",
       "image": "ghcr.io/nextcloud-releases/aio-docker-socket-proxy",
@@ -989,6 +1013,7 @@
     },
     {
       "container_name": "nextcloud-aio-whiteboard",
+      "no_new_privileges": true,
       "image_tag": "%AIO_CHANNEL%",
       "display_name": "Nextcloud Whiteboard",
       "image": "ghcr.io/nextcloud-releases/aio-whiteboard",

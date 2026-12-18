@@ -66,6 +66,8 @@ services:
       - /home/www-data
     cap_drop:
       - NET_RAW
+    security_opt:
+      - no-new-privileges=true
 
   nextcloud-aio-database:
     image: ghcr.io/nextcloud-releases/aio-postgresql:latest
@@ -99,6 +101,8 @@ services:
       - /var/run/postgresql
     cap_drop:
       - NET_RAW
+    security_opt:
+      - no-new-privileges=true
 
   nextcloud-aio-nextcloud:
     depends_on:
@@ -167,6 +171,8 @@ services:
       - EUROOFFICE_ENABLED
       - COLLABORA_ENABLED
       - COLLABORA_HOST=nextcloud-aio-collabora
+      - COLLABORA_WOPI_URL=http://nextcloud-aio-apache:23973
+      - COLLABORA_WOPI_CALLBACK_URL=http://nextcloud-aio-apache:23973
       - TALK_ENABLED
       - ONLYOFFICE_HOST=nextcloud-aio-onlyoffice
       - EUROOFFICE_HOST=nextcloud-aio-eurooffice
@@ -204,6 +210,8 @@ services:
     shm_size: 134217728
     cap_drop:
       - NET_RAW
+    security_opt:
+      - no-new-privileges=true
 
   nextcloud-aio-notify-push:
     image: ghcr.io/nextcloud-releases/aio-notify-push:latest
@@ -220,14 +228,19 @@ services:
       - "7867"
     volumes:
       - nextcloud_aio_nextcloud:/var/www/html:ro
+      - ${NEXTCLOUD_TRUSTED_CACERTS_DIR}:/usr/local/share/ca-certificates:ro
     environment:
       - NEXTCLOUD_HOST=nextcloud-aio-nextcloud
       - AIO_LOG_LEVEL
       - TZ=${TIMEZONE}
     restart: unless-stopped
     read_only: true
+    tmpfs:
+      - /tmp
     cap_drop:
       - NET_RAW
+    security_opt:
+      - no-new-privileges=true
 
   nextcloud-aio-redis:
     image: ghcr.io/nextcloud-releases/aio-redis:latest
@@ -252,6 +265,8 @@ services:
     read_only: true
     cap_drop:
       - NET_RAW
+    security_opt:
+      - no-new-privileges=true
 
   nextcloud-aio-collabora:
     command: ${ADDITIONAL_COLLABORA_OPTIONS}
@@ -271,7 +286,7 @@ services:
     expose:
       - "9980"
     environment:
-      - aliasgroup1=https://${NC_DOMAIN}:443,http://nextcloud-aio-apache.nextcloud-aio:23973
+      - aliasgroup1=https://${NC_DOMAIN}:443,http://nextcloud-aio-apache:23973
       - extra_params=--o:ssl.enable=false --o:ssl.termination=true --o:logging.disable_server_audit=true --o:welcome.enable=false --o:fetch_update_check=0 --o:allow_update_popup=false --o:logging.level=${COLLABORA_LOG_LEVEL} --o:logging.level_startup=${COLLABORA_LOG_LEVEL} --o:remote_font_config.url=https://${NC_DOMAIN}/apps/richdocuments/settings/fonts.json --o:net.post_allow.host[0]=.+
       - dictionaries=${COLLABORA_DICTIONARIES}
       - AIO_LOG_LEVEL
@@ -318,6 +333,8 @@ services:
       - AIO_LOG_LEVEL
       - TZ=${TIMEZONE}
       - TALK_PORT
+      - TALK_MAX_STREAM_BITRATE
+      - TALK_MAX_SCREEN_BITRATE
       - INTERNAL_SECRET=${TALK_INTERNAL_SECRET}
     restart: unless-stopped
     profiles:
@@ -331,6 +348,8 @@ services:
       - /tmp
     cap_drop:
       - NET_RAW
+    security_opt:
+      - no-new-privileges=true
 
   nextcloud-aio-talk-recording:
     image: ghcr.io/nextcloud-releases/aio-talk-recording:latest
@@ -362,6 +381,8 @@ services:
       - /conf
     cap_drop:
       - NET_RAW
+    security_opt:
+      - no-new-privileges=true
 
   nextcloud-aio-clamav:
     image: ghcr.io/nextcloud-releases/aio-clamav:latest
@@ -392,6 +413,8 @@ services:
       - /var/log/clamav
     cap_drop:
       - NET_RAW
+    security_opt:
+      - no-new-privileges=true
 
   nextcloud-aio-onlyoffice:
     image: ghcr.io/nextcloud-releases/aio-onlyoffice:latest
@@ -475,10 +498,12 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+    security_opt:
+      - no-new-privileges=true
 
   nextcloud-aio-fulltextsearch:
     image: ghcr.io/nextcloud-releases/aio-fulltextsearch:latest
-    init: false
+    init: true
     healthcheck:
       start_period: 60s
       test: /healthcheck.sh
@@ -511,6 +536,8 @@ services:
       - fulltextsearch
     cap_drop:
       - NET_RAW
+    security_opt:
+      - no-new-privileges=true
 
   nextcloud-aio-harp:
     image: ghcr.io/nextcloud-releases/aio-harp:latest
@@ -528,6 +555,7 @@ services:
       - HP_SHARED_KEY
       - NC_INSTANCE_URL=https://${NC_DOMAIN}
       - HP_FRP_DISABLE_TLS=true
+      - HP_EXAPP_BIND_MOUNTS_ENFORCE_ALL=true
       - TZ=${TIMEZONE}
     volumes:
       - ${WATCHTOWER_DOCKER_SOCKET_PATH}:/var/run/docker.sock:ro
@@ -573,6 +601,8 @@ services:
     read_only: true
     cap_drop:
       - NET_RAW
+    security_opt:
+      - no-new-privileges=true
 
 volumes:
   nextcloud_aio_apache:
@@ -604,4 +634,5 @@ volumes:
 
 networks:
   default:
+    name: nextcloud-aio
     driver: bridge
