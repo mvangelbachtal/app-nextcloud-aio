@@ -38,7 +38,7 @@ environment:
   WATCHTOWER_DOCKER_SOCKET_PATH: "/var/run/docker.sock"
 profiles:
   - collabora
-  - talk
+ # - talk
   - imaginary
   - fulltextsearch
   - whiteboard
