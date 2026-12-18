@@ -12,7 +12,7 @@ environment:
   HARP_ENABLED: "no"
   IMAGINARY_ENABLED: "yes"
   ONLYOFFICE_ENABLED: "no"
-  TALK_ENABLED: "no"
+  TALK_ENABLED: "yes"
   TALK_PORT: "3478"
   TALK_RECORDING_ENABLED: "no"
   WHITEBOARD_ENABLED: "yes"
@@ -38,7 +38,7 @@ environment:
   WATCHTOWER_DOCKER_SOCKET_PATH: "/var/run/docker.sock"
 profiles:
   - collabora
- # - talk
+  - talk
   - imaginary
   - fulltextsearch
   - whiteboard
